@@ -9,8 +9,8 @@ from datetime import datetime, timedelta
 import pytz
 
 # --- CONFIGURACIÓN ---
-st.set_page_config(page_title="Crypto Sniper Universal", layout="wide", page_icon="🚀")
-st.title("🚀 Crypto Sniper Universal (Sistema Híbrido Automático)")
+st.set_page_config(page_title="Crypto Sniper Pro", layout="wide", page_icon="🚀")
+st.title("🚀 Crypto Sniper Pro (Sistema Estable)")
 
 tz_bolivia = pytz.timezone('America/La_Paz')
 
@@ -18,8 +18,8 @@ tz_bolivia = pytz.timezone('America/La_Paz')
 st.sidebar.header("🎯 Configuración")
 activos = {
     "Bitcoin (BTC)": "BTC-USD",
-    "Ethereum (ETH)": "ETH-USD",
     "Solana (SOL)": "SOL-USD",
+    "Ethereum (ETH)": "ETH-USD",
     "Ripple (XRP)": "XRP-USD",
     "Dogecoin (DOGE)": "DOGE-USD",
     "Cardano (ADA)": "ADA-USD",
@@ -29,7 +29,8 @@ activos = {
 seleccion = st.sidebar.selectbox("Selecciona Criptomoneda:", list(activos.keys()))
 ticker_actual = activos[seleccion]
 
-# --- 1. MOTOR DE DATOS UNIVERSAL (DETECTA CSVs AUTOMÁTICAMENTE) ---
+# --- 1. MOTOR DE DATOS (SIN ELEMENTOS VISUALES) ---
+# Hemos eliminado st.toast de aquí para evitar el error CacheReplayClosureError
 @st.cache_data(ttl=300) 
 def cargar_datos(ticker):
     df_final = pd.DataFrame()
@@ -38,9 +39,8 @@ def cargar_datos(ticker):
     # El sistema busca un archivo con el nombre EXACTO del ticker (ej: "SOL-USD.csv")
     nombre_archivo = f"{ticker}.csv"
     
-    # Caso especial para tu archivo de Bitcoin que tiene nombre único
+    # Caso especial para tu archivo de Bitcoin
     if ticker == "BTC-USD": 
-        # Intentamos primero con tu nombre personalizado
         try:
             df_hist = pd.read_csv("BTCUSD_1h_Combined_Index.csv")
             df_hist['Datetime'] = pd.to_datetime(df_hist['Open time'])
@@ -48,16 +48,14 @@ def cargar_datos(ticker):
             df_hist = df_hist[['Open', 'High', 'Low', 'Close', 'Volume']]
             df_hist = df_hist[df_hist.index <= datetime.now()]
             df_final = df_hist
-            st.toast(f"📂 Histórico de BTC cargado desde CSV especial", icon="💾")
         except:
             pass
     
-    # Intento genérico para cualquier otra moneda (SOL, XRP, etc.)
+    # Intento genérico para Altcoins (SOL, XRP, etc.)
     if df_final.empty:
         try:
             df_hist = pd.read_csv(nombre_archivo)
             
-            # Detectar columna de fecha automáticamente (soporta 'Date', 'time', 'Open time')
             col_fecha = None
             for col in df_hist.columns:
                 if 'date' in col.lower() or 'time' in col.lower():
@@ -67,19 +65,15 @@ def cargar_datos(ticker):
             if col_fecha:
                 df_hist['Datetime'] = pd.to_datetime(df_hist[col_fecha])
                 df_hist.set_index('Datetime', inplace=True)
-                
-                # Normalizar nombres de columnas a mayúscula inicial (Open, Close...)
                 df_hist.rename(columns=lambda x: x.capitalize(), inplace=True)
                 
-                # Asegurar columnas clave
                 cols_req = ['Open', 'High', 'Low', 'Close']
                 if all(c in df_hist.columns for c in cols_req):
                     df_final = df_hist[cols_req]
                     if 'Volume' in df_hist.columns:
                         df_final['Volume'] = df_hist['Volume']
-                    st.toast(f"📂 Histórico de {ticker} cargado desde CSV", icon="💾")
         except:
-            pass # Si no hay archivo, no pasa nada
+            pass 
 
     # B. DESCARGAR DATOS RECIENTES (YAHOO FINANCE)
     try:
@@ -89,11 +83,9 @@ def cargar_datos(ticker):
             df_yahoo.columns = df_yahoo.columns.get_level_values(0)
         df_yahoo.index = pd.to_datetime(df_yahoo.index).tz_localize(None)
         
-        # C. FUSIÓN INTELIGENTE
+        # C. FUSIÓN
         if not df_final.empty:
-            # Combinamos histórico + reciente
             df_final = pd.concat([df_final, df_yahoo])
-            # Eliminamos duplicados priorizando Yahoo (más fresco)
             df_final = df_final[~df_final.index.duplicated(keep='last')]
         else:
             df_final = df_yahoo
@@ -152,7 +144,7 @@ def procesar_indicadores(df):
 if st.sidebar.button("🔄 Recargar Datos"):
     st.cache_data.clear()
 
-with st.spinner(f'Buscando datos para {ticker_actual}...'):
+with st.spinner(f'Analizando bloques de {ticker_actual}...'):
     df_raw = cargar_datos(ticker_actual)
 
 if not df_raw.empty:
@@ -167,16 +159,17 @@ if not df_raw.empty:
     c1.markdown(f"### {seleccion}")
     c1.markdown(f"<h1 style='color:{color}'>${ultimo:,.4f}</h1>", unsafe_allow_html=True)
     
-    # Info de fuente de datos
-    origen_datos = "Yahoo (2 años)"
-    if len(df) > 18000: # Si hay más de 18k velas (aprox 2 años), es que cargó CSV
+    # Lógica Visual (Ahora está fuera de la función de caché, así que es seguro)
+    origen_datos = "Yahoo (Datos recientes)"
+    if len(df) > 18000: 
         origen_datos = "Híbrido (CSV Histórico + Yahoo)"
         c2.success(f"Modo Experto Activado 🧠")
+        st.toast(f"Usando historial extendido para {ticker_actual}", icon="💾")
     else:
-        c2.warning("Modo Básico (Solo Yahoo)")
+        c2.warning("Modo Básico")
         
     c2.caption(f"Fuente: {origen_datos}")
-    c2.caption(f"Total Velas: {len(df):,}")
+    c2.caption(f"Velas: {len(df):,}")
 
     # Gráfico
     st.subheader("Gráfico H1")
@@ -232,5 +225,5 @@ if not df_raw.empty:
             st.plotly_chart(fig_imp, use_container_width=True)
 
 else:
-    st.error("No se pudieron cargar datos. Intenta más tarde.")
-    
+    st.error("No se pudieron cargar datos. Intenta refrescar la página.")
+            
