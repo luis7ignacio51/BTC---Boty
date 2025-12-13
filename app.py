@@ -6,16 +6,15 @@ import plotly.graph_objects as go
 from sklearn.ensemble import RandomForestClassifier
 from datetime import datetime
 import pytz
-import time
 
 # --- CONFIGURACIÓN ---
-st.set_page_config(page_title="Crypto Sniper v7", layout="wide", page_icon="🎯")
-st.title("🎯 Crypto Sniper v7 (Vigilancia + Niveles de Entrada)")
+st.set_page_config(page_title="Crypto Sniper Auto-Pilot", layout="wide", page_icon="🤖")
+st.title("🤖 Crypto Sniper Auto-Pilot (Análisis Continuo)")
 
 tz_bolivia = pytz.timezone('America/La_Paz')
 
 # --- BARRA LATERAL ---
-st.sidebar.header("⚙️ Configuración")
+st.sidebar.header("⚙️ Panel de Control")
 activos = {
     "Bitcoin (BTC)": "BTC-USD",
     "Solana (SOL)": "SOL-USD",
@@ -24,24 +23,19 @@ activos = {
     "Dogecoin (DOGE)": "DOGE-USD",
     "Cardano (ADA)": "ADA-USD"
 }
-seleccion = st.sidebar.selectbox("Activo:", list(activos.keys()))
+seleccion = st.sidebar.selectbox("Activo Vigilado:", list(activos.keys()))
 ticker_actual = activos[seleccion]
 
-# --- MODO VIGILANCIA (AUTO-REFRESH) ---
-# Esto hace que la página se actualice sola cada 60 segundos
-vigilancia = st.sidebar.checkbox("🚨 Activar Modo Vigilancia (Auto-Refresco)")
+# --- MODO VIGILANCIA AUTOMÁTICA ---
+vigilancia = st.sidebar.checkbox("🚨 Activar Auto-Análisis (Cada 60s)", value=True)
 if vigilancia:
-    # Inyectamos código HTML para refrescar la página
-    st.markdown(
-        """
-        <meta http-equiv="refresh" content="60">
-        """,
-        unsafe_allow_html=True
-    )
-    st.sidebar.warning(f"🔄 Actualizando cada 60s...")
+    st.markdown("""<meta http-equiv="refresh" content="60">""", unsafe_allow_html=True)
+    st.sidebar.success(f"🟢 Sistema Activo: Escaneando...")
+else:
+    st.sidebar.warning(f"🔴 Sistema Pausado")
 
 # --- 1. MOTOR DE DATOS ---
-@st.cache_data(ttl=60) # Caché corta de 1 minuto para el modo vigilancia
+@st.cache_data(ttl=60) 
 def cargar_datos(ticker):
     df_final = pd.DataFrame()
     nombre_archivo = f"{ticker}.csv"
@@ -88,126 +82,115 @@ def procesar_datos(df):
     if df.empty: return df
     
     # Indicadores
-    df['EMA_50'] = df.ta.ema(length=50)   # Soporte Dinámico (Entrada ideal)
-    df['EMA_200'] = df.ta.ema(length=200) # Tendencia
+    df['EMA_50'] = df.ta.ema(length=50)
+    df['EMA_200'] = df.ta.ema(length=200)
     df['RSI'] = df.ta.rsi(length=14)
-    df['ATR'] = df.ta.atr(length=14)      # Para Stop Loss
+    df['ATR'] = df.ta.atr(length=14)
     
-    # Señales Técnicas
-    df['Senal'] = 0
-    # Compra: Precio encima de EMA200 y RSI bajo (sobrevendido en tendencia alcista)
-    cond_buy = (df['Close'] > df['EMA_200']) & (df['RSI'] < 45)
-    df.loc[cond_buy, 'Senal'] = 1
-    # Venta: Precio debajo de EMA200 y RSI alto (sobrecomprado en tendencia bajista)
-    cond_sell = (df['Close'] < df['EMA_200']) & (df['RSI'] > 55)
-    df.loc[cond_sell, 'Senal'] = -1
-
-    # Features para IA
+    # Contexto para IA
     df['Hora'] = df.index.hour
     df['Target'] = (df['Close'].shift(-1) > df['Close']).astype(int)
     
     df.dropna(inplace=True)
     return df
 
-# --- 3. INTERFAZ ---
-if st.sidebar.button("Forzar Actualización Manual"): st.cache_data.clear()
+# --- 3. CEREBRO IA (EJECUCIÓN SILENCIOSA) ---
+def ejecutar_ia_silenciosa(df):
+    # Features rápidas y efectivas
+    features = ['RSI', 'EMA_50', 'EMA_200', 'ATR', 'Hora', 'Close']
+    
+    # Entrenar con los últimos 500 datos (muy rápido)
+    train = df.iloc[-500:] 
+    
+    model = RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1)
+    model.fit(train[features], train["Target"])
+    
+    # Predicción actual
+    ultimo_dato = df.iloc[-1:][features]
+    prediccion = model.predict(ultimo_dato)[0] # 1 (Subir) o 0 (Bajar)
+    probabilidad = model.predict_proba(ultimo_dato)[0]
+    confianza = max(probabilidad)
+    
+    return prediccion, confianza
 
-with st.spinner('Escaneando mercado...'):
-    df_raw = cargar_datos(ticker_actual)
+# --- 4. INTERFAZ ---
+if st.sidebar.button("Forzar Recarga Manual"): st.cache_data.clear()
+
+df_raw = cargar_datos(ticker_actual)
 
 if not df_raw.empty:
     df = procesar_datos(df_raw)
     
-    # --- HEADER CON RELOJ (SOLUCIÓN AL PROBLEMA 1) ---
-    ultimo = df['Close'].iloc[-1]
+    # --- ANÁLISIS AUTOMÁTICO (YA NO REQUIERE BOTÓN) ---
+    prediccion_ia, confianza_ia = ejecutar_ia_silenciosa(df)
+    
+    # Datos actuales
+    ultimo_precio = df['Close'].iloc[-1]
+    ema_200 = df['EMA_200'].iloc[-1]
+    ema_50 = df['EMA_50'].iloc[-1]
+    atr = df['ATR'].iloc[-1]
+    rsi = df['RSI'].iloc[-1]
+    
+    # --- DETERMINAR SEÑAL MAESTRA ---
+    # Tendencia Técnica
+    tendencia_tecnica = "ALCISTA" if ultimo_precio > ema_200 else "BAJISTA"
+    
+    # Confluencia: ¿Coinciden Técnica e IA?
+    decision_final = "NEUTRO"
+    
+    if tendencia_tecnica == "ALCISTA" and prediccion_ia == 1:
+        decision_final = "COMPRA FUERTE 🚀"
+        estilo_caja = "background-color: #d4edda; border-left: 5px solid #28a745; padding: 15px;"
+        texto_color = "#155724"
+    elif tendencia_tecnica == "BAJISTA" and prediccion_ia == 0:
+        decision_final = "VENTA FUERTE 🩸"
+        estilo_caja = "background-color: #f8d7da; border-left: 5px solid #dc3545; padding: 15px;"
+        texto_color = "#721c24"
+    else:
+        decision_final = "ESPERAR ✋" # Divergencia
+        estilo_caja = "background-color: #fff3cd; border-left: 5px solid #ffc107; padding: 15px;"
+        texto_color = "#856404"
+
+    # --- VISUALIZACIÓN ---
+    
+    # 1. Header KPI
     hora_actual = datetime.now(tz_bolivia).strftime("%H:%M:%S")
-    color_p = "green" if df['Close'].iloc[-1] > df['Close'].iloc[-2] else "red"
-    
     c1, c2 = st.columns([3, 1])
-    c1.markdown(f"### {seleccion} <span style='color:{color_p}'>${ultimo:,.4f}</span>", unsafe_allow_html=True)
-    
-    # Aquí mostramos la hora explícitamente
-    c2.markdown(f"""
-    <div style='text-align: right; font-size: 14px; color: gray;'>
-        Actualizado: <b>{hora_actual}</b><br>
-        (Hora Bolivia)
+    c1.markdown(f"### {seleccion} <span style='font-size:24px'>${ultimo_precio:,.4f}</span>", unsafe_allow_html=True)
+    c2.caption(f"Último escaneo: {hora_actual}")
+
+    # 2. TARJETA DE PLAN DE TRADING (LO MÁS IMPORTANTE)
+    st.markdown(f"""
+    <div style="{estilo_caja} border-radius: 10px; margin-bottom: 20px;">
+        <h2 style="color: {texto_color}; margin:0;">VEREDICTO: {decision_final}</h2>
+        <p style="color: {texto_color}; margin:0;">
+            <b>IA Confianza:</b> {confianza_ia:.1%} | 
+            <b>Tendencia:</b> {tendencia_tecnica} | 
+            <b>RSI:</b> {rsi:.1f}
+        </p>
     </div>
     """, unsafe_allow_html=True)
 
-    # --- GRÁFICO ---
+    # 3. NIVELES CLAVE (Solo si hay señal clara)
+    if "ESPERAR" not in decision_final:
+        col_ent, col_sl = st.columns(2)
+        with col_ent:
+            st.info(f"📍 **Entrada Ideal:** ${ema_50:,.4f}")
+        with col_sl:
+            # Calculamos Stop Loss dinámico según dirección
+            sl_price = ultimo_precio - (atr * 1.5) if prediccion_ia == 1 else ultimo_precio + (atr * 1.5)
+            st.error(f"🛡️ **Stop Loss:** ${sl_price:,.4f}")
+    
+    # 4. GRÁFICO
     df_ver = df.tail(100)
     fig = go.Figure()
     fig.add_trace(go.Candlestick(x=df_ver.index, open=df_ver['Open'], high=df_ver['High'], low=df_ver['Low'], close=df_ver['Close'], name='Precio'))
-    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['EMA_50'], line=dict(color='cyan', width=1), name="EMA 50 (Zona Entrada)"))
+    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['EMA_50'], line=dict(color='cyan', width=1), name="EMA 50 (Entrada)"))
     fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['EMA_200'], line=dict(color='yellow', width=2), name="EMA 200 (Tendencia)"))
     
-    # Marcas de Señales Pasadas
-    buys = df_ver[df_ver['Senal'] == 1]
-    sells = df_ver[df_ver['Senal'] == -1]
-    fig.add_trace(go.Scatter(x=buys.index, y=buys['Low'], mode='markers', marker=dict(symbol='triangle-up', size=10, color='green'), name='Señal Compra'))
-    fig.add_trace(go.Scatter(x=sells.index, y=sells['High'], mode='markers', marker=dict(symbol='triangle-down', size=10, color='red'), name='Señal Venta'))
-    
-    fig.update_layout(template="plotly_dark", height=400, xaxis_rangeslider_visible=False, margin=dict(t=30, b=0))
+    fig.update_layout(template="plotly_dark", height=350, xaxis_rangeslider_visible=False, margin=dict(t=10, b=0))
     st.plotly_chart(fig, use_container_width=True)
 
-    # --- SECCIÓN DE ESTRATEGIA (SOLUCIÓN AL PROBLEMA 2) ---
-    st.write("---")
-    col_ia, col_plan = st.columns([1, 2])
-    
-    with col_ia:
-        st.subheader("🤖 Análisis IA")
-        if st.button("Analizar Ahora", type="primary"):
-            # Entrenamiento rápido
-            features = ['RSI', 'EMA_50', 'EMA_200', 'ATR', 'Hora', 'Close']
-            train = df.iloc[:-500]
-            model = RandomForestClassifier(n_estimators=100, random_state=42)
-            model.fit(train[features], train["Target"])
-            
-            ultimo_dato = df.iloc[-1:][features]
-            prediccion = model.predict(ultimo_dato)[0]
-            probs = model.predict_proba(ultimo_dato)[0]
-            
-            dir_txt = "SUBIR 🟢" if prediccion == 1 else "BAJAR 🔴"
-            st.metric("La IA predice:", dir_txt)
-            st.caption(f"Confianza: {max(probs):.1%}")
-            
-            if max(probs) < 0.55:
-                st.warning("Mercado Indeciso")
-
-    with col_plan:
-        st.subheader("📋 Plan de Trading Sugerido")
-        # Cálculos de Precios Ideales
-        ema_50 = df['EMA_50'].iloc[-1]
-        atr = df['ATR'].iloc[-1]
-        precio_actual = df['Close'].iloc[-1]
-        
-        # Lógica de sugerencia
-        tendencia = "ALCISTA" if precio_actual > df['EMA_200'].iloc[-1] else "BAJISTA"
-        
-        st.info(f"Tendencia General: **{tendencia}** (vs EMA 200)")
-        
-        c_p1, c_p2 = st.columns(2)
-        
-        if tendencia == "ALCISTA":
-            with c_p1:
-                st.markdown("#### 🟢 Si buscas COMPRAS (Long)")
-                st.write(f"**Precio Ideal de Entrada:** ${ema_50:,.4f}")
-                st.caption("Esperar retroceso a la línea Cyan (EMA 50)")
-            with c_p2:
-                stop_loss = precio_actual - (atr * 1.5)
-                st.write(f"**Stop Loss Sugerido:** ${stop_loss:,.4f}")
-                st.caption("Basado en volatilidad ATR")
-                
-        else: # Tendencia Bajista
-            with c_p1:
-                st.markdown("#### 🔴 Si buscas VENTAS (Short)")
-                st.write(f"**Precio Ideal de Entrada:** ${ema_50:,.4f}")
-                st.caption("Esperar rebote a la línea Cyan (EMA 50)")
-            with c_p2:
-                stop_loss = precio_actual + (atr * 1.5)
-                st.write(f"**Stop Loss Sugerido:** ${stop_loss:,.4f}")
-                st.caption("Basado en volatilidad ATR")
-
 else:
-    st.error("Esperando datos... Si es la primera vez, dale a 'Recargar'.")
+    st.error("Cargando datos... espera al próximo refresco.")
             
