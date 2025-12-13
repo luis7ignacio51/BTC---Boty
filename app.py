@@ -9,187 +9,169 @@ from datetime import datetime, timedelta
 import pytz
 
 # --- CONFIGURACIÓN ---
-st.set_page_config(page_title="Crypto Sniper Pro", layout="wide", page_icon="🚀")
-st.title("🚀 Crypto Sniper Pro (Sistema Estable)")
+st.set_page_config(page_title="Crypto Sniper Visual", layout="wide", page_icon="🎯")
+st.title("🎯 Crypto Sniper Visual (Detección de Entradas)")
 
 tz_bolivia = pytz.timezone('America/La_Paz')
 
-# --- SELECTOR DE ACTIVO ---
-st.sidebar.header("🎯 Configuración")
+# --- SELECTOR ---
+st.sidebar.header("⚙️ Configuración")
 activos = {
     "Bitcoin (BTC)": "BTC-USD",
     "Solana (SOL)": "SOL-USD",
     "Ethereum (ETH)": "ETH-USD",
     "Ripple (XRP)": "XRP-USD",
     "Dogecoin (DOGE)": "DOGE-USD",
-    "Cardano (ADA)": "ADA-USD",
-    "Chainlink (LINK)": "LINK-USD"
+    "Cardano (ADA)": "ADA-USD"
 }
-
-seleccion = st.sidebar.selectbox("Selecciona Criptomoneda:", list(activos.keys()))
+seleccion = st.sidebar.selectbox("Activo:", list(activos.keys()))
 ticker_actual = activos[seleccion]
 
-# --- 1. MOTOR DE DATOS (SIN ELEMENTOS VISUALES) ---
-# Hemos eliminado st.toast de aquí para evitar el error CacheReplayClosureError
+# --- 1. MOTOR DE DATOS ---
 @st.cache_data(ttl=300) 
 def cargar_datos(ticker):
     df_final = pd.DataFrame()
-    
-    # A. INTENTAR CARGAR CSV HISTÓRICO
-    # El sistema busca un archivo con el nombre EXACTO del ticker (ej: "SOL-USD.csv")
     nombre_archivo = f"{ticker}.csv"
     
-    # Caso especial para tu archivo de Bitcoin
-    if ticker == "BTC-USD": 
-        try:
+    # Intentar CSV Local
+    try:
+        # Caso especial BTC
+        if ticker == "BTC-USD":
             df_hist = pd.read_csv("BTCUSD_1h_Combined_Index.csv")
             df_hist['Datetime'] = pd.to_datetime(df_hist['Open time'])
-            df_hist.set_index('Datetime', inplace=True)
-            df_hist = df_hist[['Open', 'High', 'Low', 'Close', 'Volume']]
-            df_hist = df_hist[df_hist.index <= datetime.now()]
-            df_final = df_hist
-        except:
-            pass
-    
-    # Intento genérico para Altcoins (SOL, XRP, etc.)
-    if df_final.empty:
-        try:
+        else:
             df_hist = pd.read_csv(nombre_archivo)
-            
-            col_fecha = None
-            for col in df_hist.columns:
-                if 'date' in col.lower() or 'time' in col.lower():
-                    col_fecha = col
-                    break
-            
-            if col_fecha:
-                df_hist['Datetime'] = pd.to_datetime(df_hist[col_fecha])
-                df_hist.set_index('Datetime', inplace=True)
-                df_hist.rename(columns=lambda x: x.capitalize(), inplace=True)
-                
-                cols_req = ['Open', 'High', 'Low', 'Close']
-                if all(c in df_hist.columns for c in cols_req):
-                    df_final = df_hist[cols_req]
-                    if 'Volume' in df_hist.columns:
-                        df_final['Volume'] = df_hist['Volume']
-        except:
-            pass 
+            # Buscar columna de fecha
+            col_fecha = next((c for c in df_hist.columns if 'date' in c.lower() or 'time' in c.lower()), None)
+            if col_fecha: df_hist['Datetime'] = pd.to_datetime(df_hist[col_fecha])
 
-    # B. DESCARGAR DATOS RECIENTES (YAHOO FINANCE)
+        if 'Datetime' in df_hist.columns:
+            df_hist.set_index('Datetime', inplace=True)
+            df_hist.rename(columns=lambda x: x.capitalize(), inplace=True)
+            cols = [c for c in ['Open', 'High', 'Low', 'Close', 'Volume'] if c in df_hist.columns]
+            df_final = df_hist[cols]
+            # Filtro de futuro
+            df_final = df_final[df_final.index <= datetime.now()]
+    except:
+        pass
+
+    # Yahoo Finance
     try:
         df_yahoo = yf.download(ticker, period="2y", interval="1h")
-        
         if isinstance(df_yahoo.columns, pd.MultiIndex):
             df_yahoo.columns = df_yahoo.columns.get_level_values(0)
         df_yahoo.index = pd.to_datetime(df_yahoo.index).tz_localize(None)
         
-        # C. FUSIÓN
         if not df_final.empty:
             df_final = pd.concat([df_final, df_yahoo])
             df_final = df_final[~df_final.index.duplicated(keep='last')]
         else:
             df_final = df_yahoo
-            
-    except Exception:
+    except:
         pass
 
-    if not df_final.empty:
-        df_final.sort_index(inplace=True)
-        
+    if not df_final.empty: df_final.sort_index(inplace=True)
     return df_final
 
-# --- 2. INDICADORES TÉCNICOS ---
-def procesar_indicadores(df):
+# --- 2. LÓGICA DE SEÑALES (EL CEREBRO DEL SNIPER) ---
+def procesar_datos_sniper(df):
     if df.empty: return df
     
-    # Tendencia
-    df['EMA_20'] = df.ta.ema(length=20)
+    # Indicadores Clave
     df['EMA_50'] = df.ta.ema(length=50)
-    df['EMA_200'] = df.ta.ema(length=200)
-    
-    # MACD & ADX
-    df.ta.macd(append=True)
-    df.ta.adx(append=True)
-
-    # Momentum
+    df['EMA_200'] = df.ta.ema(length=200) # Filtro de Tendencia Mayor
     df['RSI'] = df.ta.rsi(length=14)
-    df.ta.stochrsi(append=True) 
+    df.ta.stochrsi(append=True) # StochRSI para entradas finas
+    df.ta.adx(append=True)      # Fuerza
     
-    # Volumen
-    if 'Volume' in df.columns:
-        df['MFI'] = df.ta.mfi(length=14)
-    else:
-        df['MFI'] = 50
-
-    # Volatilidad (Bandas Bollinger Manuales)
-    sma_20 = df['Close'].rolling(window=20).mean()
-    std_20 = df['Close'].rolling(window=20).std()
-    df['BB_Upper'] = sma_20 + (std_20 * 2)
-    df['BB_Lower'] = sma_20 - (std_20 * 2)
-    df['BB_Width'] = (df['BB_Upper'] - df['BB_Lower']) / sma_20
+    # Volatilidad
     df['ATR'] = df.ta.atr(length=14)
+    
+    # --- DETECCIÓN DE PUNTOS DE ENTRADA (LÓGICA TÉCNICA) ---
+    # Señal 1 (Compra): Precio > EMA200 (Tendencia Alcista) Y (RSI < 45 O StochRSI < 0.2) (Retroceso)
+    # Señal -1 (Venta): Precio < EMA200 (Tendencia Bajista) Y (RSI > 55 O StochRSI > 0.8) (Rebote)
+    
+    df['Senal_Tecnica'] = 0
+    
+    # Regla de Compra (Buy the Dip)
+    cond_buy = (df['Close'] > df['EMA_200']) & (df['Close'] > df['EMA_50']) & (df['RSI'] < 50)
+    df.loc[cond_buy, 'Senal_Tecnica'] = 1
+    
+    # Regla de Venta (Sell the Rally)
+    cond_sell = (df['Close'] < df['EMA_200']) & (df['Close'] < df['EMA_50']) & (df['RSI'] > 50)
+    df.loc[cond_sell, 'Senal_Tecnica'] = -1
 
-    # Contexto
+    # Contexto para IA
     df['Hora'] = df.index.hour
     df['DiaSemana'] = df.index.dayofweek
-    
-    # Target
     df['Target'] = (df['Close'].shift(-1) > df['Close']).astype(int)
     
     df.dropna(inplace=True)
     return df
 
-# --- 3. INTERFAZ ---
+# --- 3. INTERFAZ VISUAL ---
+if st.sidebar.button("🔄 Recargar"): st.cache_data.clear()
 
-if st.sidebar.button("🔄 Recargar Datos"):
-    st.cache_data.clear()
-
-with st.spinner(f'Analizando bloques de {ticker_actual}...'):
+with st.spinner('Escaneando mercado...'):
     df_raw = cargar_datos(ticker_actual)
 
 if not df_raw.empty:
-    df = procesar_indicadores(df_raw)
+    df = procesar_datos_sniper(df_raw)
     
     # Header
     ultimo = df['Close'].iloc[-1]
-    cambio = df['Close'].iloc[-1] - df['Close'].iloc[-2]
-    color = "green" if cambio > 0 else "red"
+    previo = df['Close'].iloc[-2]
+    color = "green" if ultimo > previo else "red"
     
     c1, c2 = st.columns([3, 1])
-    c1.markdown(f"### {seleccion}")
-    c1.markdown(f"<h1 style='color:{color}'>${ultimo:,.4f}</h1>", unsafe_allow_html=True)
+    c1.markdown(f"### {seleccion} <span style='color:{color}'>${ultimo:,.4f}</span>", unsafe_allow_html=True)
     
-    # Lógica Visual (Ahora está fuera de la función de caché, así que es seguro)
-    origen_datos = "Yahoo (Datos recientes)"
-    if len(df) > 18000: 
-        origen_datos = "Híbrido (CSV Histórico + Yahoo)"
-        c2.success(f"Modo Experto Activado 🧠")
-        st.toast(f"Usando historial extendido para {ticker_actual}", icon="💾")
-    else:
-        c2.warning("Modo Básico")
-        
-    c2.caption(f"Fuente: {origen_datos}")
-    c2.caption(f"Velas: {len(df):,}")
+    # --- GRÁFICO CON SEÑALES VISUALES ---
+    st.subheader("Gráfico de Entradas (Sniper Mode)")
+    
+    df_ver = df.tail(150) # Ver últimas 150 horas
+    
+    fig = go.Figure()
+    
+    # Velas
+    fig.add_trace(go.Candlestick(x=df_ver.index, open=df_ver['Open'], high=df_ver['High'], 
+                                 low=df_ver['Low'], close=df_ver['Close'], name='Precio'))
+    
+    # EMAs
+    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['EMA_200'], line=dict(color='yellow', width=2), name="EMA 200 (Tendencia)"))
+    
+    # --- PINTAR PUNTOS DE ENTRADA ---
+    # Filtramos donde hubo señal de compra
+    buys = df_ver[df_ver['Senal_Tecnica'] == 1]
+    sells = df_ver[df_ver['Senal_Tecnica'] == -1]
+    
+    # Triángulos Verdes (Compra) - Se ponen un poco debajo de la vela
+    fig.add_trace(go.Scatter(
+        x=buys.index, y=buys['Low'] - (buys['ATR']*0.5), # Offset visual
+        mode='markers', marker=dict(symbol='triangle-up', size=10, color='#00FF00'),
+        name='Posible Compra'
+    ))
+    
+    # Triángulos Rojos (Venta) - Se ponen un poco arriba de la vela
+    fig.add_trace(go.Scatter(
+        x=sells.index, y=sells['High'] + (sells['ATR']*0.5), # Offset visual
+        mode='markers', marker=dict(symbol='triangle-down', size=10, color='#FF0000'),
+        name='Posible Venta'
+    ))
 
-    # Gráfico
-    st.subheader("Gráfico H1")
-    df_ver = df.tail(100)
-    fig = go.Figure(data=[go.Candlestick(x=df_ver.index, open=df_ver['Open'], high=df_ver['High'], low=df_ver['Low'], close=df_ver['Close'], name=ticker_actual)])
-    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['EMA_50'], line=dict(color='cyan', width=1), name="EMA 50"))
-    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['BB_Upper'], line=dict(color='gray', width=1, dash='dot'), name="Bollinger Sup"))
-    fig.add_trace(go.Scatter(x=df_ver.index, y=df_ver['BB_Lower'], line=dict(color='gray', width=1, dash='dot'), name="Bollinger Inf"))
-    fig.update_layout(template="plotly_dark", height=450, xaxis_rangeslider_visible=False)
+    fig.update_layout(template="plotly_dark", height=500, xaxis_rangeslider_visible=False)
     st.plotly_chart(fig, use_container_width=True)
 
-    # IA
+    # --- IA CONFIRMATORIA ---
     st.write("---")
-    if st.button("🔮 Predecir Próxima Hora", type="primary"):
-        with st.spinner("Procesando..."):
-            # Features dinámicas
-            cols_macd = [c for c in df.columns if "MACD" in c]
-            cols_stoch = [c for c in df.columns if "STOCH" in c]
-            cols_adx = [c for c in df.columns if "ADX" in c or "DMP" in c or "DMN" in c]
-            features = ['RSI', 'MFI', 'EMA_20', 'EMA_50', 'BB_Width', 'ATR', 'Hora', 'Close'] + cols_macd + cols_stoch + cols_adx
+    if st.button("🧠 Analizar Señal Actual con IA", type="primary"):
+        with st.spinner("La IA está validando la estructura..."):
+            
+            # Features
+            features = ['RSI', 'EMA_50', 'EMA_200', 'ATR', 'Hora', 'Close']
+            # Agregar columnas dinámicas si existen
+            extra_cols = [c for c in df.columns if 'STOCH' in c or 'ADX' in c]
+            features += extra_cols
             features = [f for f in features if f in df.columns]
 
             # Entrenar
@@ -199,31 +181,52 @@ if not df_raw.empty:
             model.fit(train[features], train["Target"])
             
             # Predecir
-            precision = precision_score(test["Target"], model.predict(test[features]))
             ultimo_dato = df.iloc[-1:][features]
             prediccion = model.predict(ultimo_dato)[0]
-            confianza = max(model.predict_proba(ultimo_dato)[0])
-            hora_cierre = (df.index[-1] + timedelta(hours=1)).strftime('%H:%M')
+            probs = model.predict_proba(ultimo_dato)[0]
+            confianza = max(probs)
+            precision = precision_score(test["Target"], model.predict(test[features]))
 
-            # Resultados
-            c_res1, c_res2, c_res3 = st.columns(3)
-            c_res1.metric("Precisión Histórica", f"{precision:.1%}")
+            # Lógica de Confluencia
+            tecnica = df['Senal_Tecnica'].iloc[-1] # 1, -1 o 0
             
-            direccion = "ALCISTA (SUBIR) 🚀" if prediccion == 1 else "BAJISTA (BAJAR) 📉"
-            color_res = "green" if prediccion == 1 else "red"
-            c_res2.markdown(f"<h3 style='color:{color_res}'>{direccion}</h3>", unsafe_allow_html=True)
-            c_res2.write(f"Válido para cierre: **{hora_cierre}**")
+            # --- RESULTADO FINAL ---
+            c1, c2, c3 = st.columns(3)
             
-            c_res3.metric("Confianza", f"{confianza:.1%}")
+            # Columna 1: Análisis Técnico
+            with c1:
+                st.markdown("#### 1. Estructura Técnica")
+                if tecnica == 1:
+                    st.success("ZONA DE COMPRA (Dip en Tendencia)")
+                elif tecnica == -1:
+                    st.error("ZONA DE VENTA (Rebote Bajista)")
+                else:
+                    st.info("NEUTRO (Esperar)")
 
-            # Importancia
-            st.write("---")
-            st.caption("Factores clave detectados:")
-            importances = pd.DataFrame({'Indicador': features, 'Importancia': model.feature_importances_}).sort_values(by='Importancia', ascending=True).tail(10)
-            fig_imp = go.Figure(go.Bar(x=importances['Importancia'], y=importances['Indicador'], orientation='h', marker=dict(color='#8884d8')))
-            fig_imp.update_layout(height=300, margin=dict(l=0,r=0,t=0,b=0))
-            st.plotly_chart(fig_imp, use_container_width=True)
+            # Columna 2: Opinión de la IA
+            with c2:
+                st.markdown("#### 2. Confirmación IA")
+                dir_txt = "ALCISTA 🟢" if prediccion == 1 else "BAJISTA 🔴"
+                st.metric("Predicción", dir_txt)
+                st.caption(f"Confianza: {confianza:.1%}")
+
+            # Columna 3: VEREDICTO FINAL
+            with c3:
+                st.markdown("#### 3. Veredicto Sniper")
+                
+                # Solo hay disparo si Técnica + IA coinciden
+                if (tecnica == 1 and prediccion == 1):
+                    st.markdown("## ✅ EJECUTAR LONG")
+                    st.caption("Alta probabilidad")
+                elif (tecnica == -1 and prediccion == 0):
+                    st.markdown("## ✅ EJECUTAR SHORT")
+                    st.caption("Alta probabilidad")
+                elif tecnica != 0:
+                    st.warning("⚠️ DIVERGENCIA (Riesgo alto)")
+                    st.caption("Técnico e IA no coinciden. Mejor no operar.")
+                else:
+                    st.markdown("## 💤 ESPERAR")
+                    st.caption("No hay setup claro")
 
 else:
-    st.error("No se pudieron cargar datos. Intenta refrescar la página.")
-            
+    st.error("Error de datos. Recarga.")
